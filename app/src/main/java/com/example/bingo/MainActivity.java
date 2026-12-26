@@ -6,6 +6,7 @@ import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -20,22 +21,21 @@ import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import java.io.File;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 
 public class MainActivity extends Activity {
-    boolean uk;
-    int rows, cols;
+    int rows = 5, cols = 5;
     String[] val;
     boolean[] off;
     GridLayout grid;
     TextView msg;
-    Button type;
     SharedPreferences prefs;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getPreferences(MODE_PRIVATE);
-        uk = prefs.getBoolean("uk", true);
 
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
@@ -52,12 +52,9 @@ public class MainActivity extends Activity {
             i.setType("image/*");
             startActivityForResult(i, 2);
         });
-        type = button(page, "", () -> {
-            uk = !uk;
-            reset();
-        });
+        button(page, "Change rows and columns", this::resize);
         msg = new TextView(this);
-        msg.setText("Tap a number to mark it. Hold a square to fix it.");
+        msg.setText("Tap a square to mark it. Hold it to fix it.");
         msg.setGravity(Gravity.CENTER);
         msg.setPadding(0, 16, 0, 16);
         page.addView(msg);
@@ -74,12 +71,11 @@ public class MainActivity extends Activity {
         load();
     }
 
-    Button button(LinearLayout parent, String text, Runnable action) {
+    void button(LinearLayout parent, String text, Runnable action) {
         Button b = new Button(this);
         b.setText(text);
         b.setOnClickListener(v -> action.run());
         parent.addView(b);
-        return b;
     }
 
     Uri photoUri() {
@@ -87,38 +83,26 @@ public class MainActivity extends Activity {
                 new File(getCacheDir(), "card.jpg"));
     }
 
-    void size() {
-        rows = uk ? 3 : 5;
-        cols = uk ? 9 : 5;
-        val = new String[rows * cols];
-        for (int i = 0; i < val.length; i++) val[i] = "";
-        off = new boolean[val.length];
-    }
-
-    void reset() {
-        size();
-        if (!uk) val[12] = "FREE";
-        draw();
+    void blank(int r, int c) {
+        rows = r;
+        cols = c;
+        val = new String[r * c];
+        Arrays.fill(val, "");
+        off = new boolean[r * c];
     }
 
     void load() {
-        size();
-        String saved = prefs.getString("val", null);
-        if (saved == null) {
-            reset();
-            return;
-        }
-        String[] v = saved.split(",", -1);
-        String marks = prefs.getString("off", "");
-        for (int i = 0; i < val.length && i < v.length; i++) {
-            val[i] = v[i];
+        blank(prefs.getInt("rows", 5), prefs.getInt("cols", 5));
+        String[] v = prefs.getString("cells", "").split("\t", -1);
+        String marks = prefs.getString("marks", "");
+        for (int i = 0; i < val.length; i++) {
+            if (i < v.length) val[i] = v[i];
             off[i] = i < marks.length() && marks.charAt(i) == '1';
         }
         draw();
     }
 
     void draw() {
-        type.setText(uk ? "Card: UK 90-ball (change)" : "Card: US 75-ball (change)");
         grid.removeAllViews();
         grid.setColumnCount(cols);
         int side = (getResources().getDisplayMetrics().widthPixels - 32) / cols;
@@ -128,11 +112,11 @@ public class MainActivity extends Activity {
             marks.append(off[i] ? '1' : '0');
             TextView cell = new TextView(this);
             cell.setText(val[i]);
-            cell.setTextSize(val[i].equals("FREE") ? 14 : 18);
+            cell.setTextSize(val[i].length() > 3 || cols > 9 ? 11 : 18);
             cell.setGravity(Gravity.CENTER);
             cell.setTextColor(off[i] ? Color.DKGRAY : Color.WHITE);
             GradientDrawable bg = new GradientDrawable();
-            bg.setShape(GradientDrawable.OVAL);
+            bg.setCornerRadius(side / 3f);
             bg.setColor(val[i].isEmpty() ? Color.rgb(235, 235, 240)
                     : off[i] ? Color.LTGRAY : Color.rgb(214, 36, 110));
             cell.setBackground(bg);
@@ -151,17 +135,16 @@ public class MainActivity extends Activity {
             lp.setMargins(2, 2, 2, 2);
             grid.addView(cell, lp);
         }
-        prefs.edit().putBoolean("uk", uk)
-                .putString("val", String.join(",", val))
-                .putString("off", marks.toString()).apply();
+        prefs.edit().putInt("rows", rows).putInt("cols", cols)
+                .putString("cells", String.join("\t", val))
+                .putString("marks", marks.toString()).apply();
     }
 
     void edit(int n) {
         EditText input = new EditText(this);
-        input.setInputType(InputType.TYPE_CLASS_NUMBER);
         input.setText(val[n]);
         new AlertDialog.Builder(this)
-                .setTitle("Number (leave empty for blank)")
+                .setTitle("Square (leave empty for blank)")
                 .setView(input)
                 .setPositiveButton("Save", (d, w) -> {
                     val[n] = input.getText().toString().trim();
@@ -170,6 +153,44 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Cancel", null)
                 .show();
+    }
+
+    void resize() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        EditText r = new EditText(this), c = new EditText(this);
+        r.setInputType(InputType.TYPE_CLASS_NUMBER);
+        c.setInputType(InputType.TYPE_CLASS_NUMBER);
+        r.setHint("Rows");
+        c.setHint("Columns");
+        r.setText(String.valueOf(rows));
+        c.setText(String.valueOf(cols));
+        box.addView(r);
+        box.addView(c);
+        new AlertDialog.Builder(this)
+                .setTitle("Rows and columns (1 to 15)")
+                .setView(box)
+                .setPositiveButton("Save", (d, w) -> {
+                    int nr = limit(r.getText().toString(), rows);
+                    int nc = limit(c.getText().toString(), cols);
+                    String[] old = val;
+                    int oldRows = rows, oldCols = cols;
+                    blank(nr, nc);
+                    for (int y = 0; y < Math.min(nr, oldRows); y++)
+                        for (int x = 0; x < Math.min(nc, oldCols); x++)
+                            val[y * nc + x] = old[y * oldCols + x];
+                    draw();
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    int limit(String s, int fallback) {
+        try {
+            return Math.max(1, Math.min(15, Integer.parseInt(s)));
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
     }
 
     @Override
@@ -188,33 +209,80 @@ public class MainActivity extends Activity {
         }
     }
 
-    // The column comes from the number, the row from its height in the photo
+    // Rows and columns come from where the text sits in the photo
     void fill(Text text) {
-        ArrayList<int[]> found = new ArrayList<>();
-        int top = Integer.MAX_VALUE, bottom = 0;
+        ArrayList<Text.Element> all = new ArrayList<>();
+        ArrayList<Integer> numberHeights = new ArrayList<>(), heights = new ArrayList<>();
         for (Text.TextBlock block : text.getTextBlocks())
             for (Text.Line line : block.getLines())
                 for (Text.Element el : line.getElements()) {
-                    if (!el.getText().matches("\\d{1,2}") || el.getBoundingBox() == null) continue;
-                    int number = Integer.parseInt(el.getText());
-                    if (number < 1 || number > (uk ? 90 : 75)) continue;
-                    int y = el.getBoundingBox().centerY();
-                    found.add(new int[]{number, y});
-                    top = Math.min(top, y);
-                    bottom = Math.max(bottom, y);
+                    Rect box = el.getBoundingBox();
+                    if (box == null || el.getText().length() > 8) continue;
+                    all.add(el);
+                    heights.add(box.height());
+                    if (el.getText().matches("\\d+")) numberHeights.add(box.height());
                 }
-        if (found.size() < 5) {
-            msg.setText("Not enough numbers found. Take a closer, brighter photo.");
+        if (!numberHeights.isEmpty()) heights = numberHeights;
+        if (heights.isEmpty()) {
+            msg.setText("Nothing found. Take a closer, brighter photo.");
             return;
         }
-        reset();
-        for (int[] f : found) {
-            int c = uk ? Math.min(f[0] / 10, 8) : (f[0] - 1) / 15;
-            int r = bottom == top ? 0
-                    : Math.round((f[1] - top) * (rows - 1f) / (bottom - top));
-            val[r * cols + c] = String.valueOf(f[0]);
+        Collections.sort(heights);
+        int h = heights.get(heights.size() / 2);
+        all.removeIf(el -> el.getBoundingBox().height() < h * 0.6
+                || el.getBoundingBox().height() > h * 1.8);
+
+        ArrayList<Integer> xs = new ArrayList<>(), ys = new ArrayList<>();
+        for (Text.Element el : all) {
+            xs.add(el.getBoundingBox().centerX());
+            ys.add(el.getBoundingBox().centerY());
         }
+        ArrayList<Integer> colAt = group(xs, h * 0.9f), rowAt = group(ys, h * 0.7f);
+        if (colAt.size() > 15 || rowAt.size() > 15) {
+            msg.setText("Too much text. Photograph only the squares of one card.");
+            return;
+        }
+        blank(rowAt.size(), colAt.size());
+        for (Text.Element el : all) {
+            int i = nearest(rowAt, el.getBoundingBox().centerY()) * cols
+                    + nearest(colAt, el.getBoundingBox().centerX());
+            val[i] = (val[i] + " " + el.getText()).trim();
+        }
+        dropHeader();
         draw();
-        msg.setText("Check the numbers. Hold a square to fix it.");
+        msg.setText("Check the card. Hold a square to fix it.");
+    }
+
+    // Removes a top row such as B I N G O
+    void dropHeader() {
+        if (rows < 2) return;
+        for (int x = 0; x < cols; x++)
+            if (!val[x].matches("[A-Za-z]?")) return;
+        val = Arrays.copyOfRange(val, cols, val.length);
+        rows--;
+        off = new boolean[val.length];
+    }
+
+    ArrayList<Integer> group(ArrayList<Integer> points, float gap) {
+        ArrayList<Integer> sorted = new ArrayList<>(points), centres = new ArrayList<>();
+        Collections.sort(sorted);
+        int sum = 0, count = 0;
+        for (int i = 0; i < sorted.size(); i++) {
+            sum += sorted.get(i);
+            count++;
+            if (i == sorted.size() - 1 || sorted.get(i + 1) - sorted.get(i) > gap) {
+                centres.add(sum / count);
+                sum = 0;
+                count = 0;
+            }
+        }
+        return centres;
+    }
+
+    int nearest(ArrayList<Integer> centres, int p) {
+        int best = 0;
+        for (int i = 1; i < centres.size(); i++)
+            if (Math.abs(centres.get(i) - p) < Math.abs(centres.get(best) - p)) best = i;
+        return best;
     }
 }
